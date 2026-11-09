@@ -44,6 +44,7 @@ from ..memory.backfill import sync_embeddings
 from ..memory.browse import PROBE_BUDGET_TOKENS, PROBE_CONFIG
 from ..memory.consolidation import newest_memory_id, read_last_run, run_consolidation
 from ..memory.persona import persona_texts
+from ..memory.recall_log import record_recall
 from ..paths import graph_path
 from ..session.assemble import MemoryInjection, assemble
 from ..session.budget import TokenBudget, TokenMeter
@@ -279,6 +280,9 @@ class AssemblyWorker(QObject):
                 graph=self._graph,
                 rerank=self._rerank,
             )
+            # 共检索日志：只记**真实召回**的返回集合（探针与 MCP 搜索不记）。
+            # 纯旁路，失败吞掉；`logs/recall.jsonl` 里不含用户输入。
+            record_recall(ledger, session_id=self._session_id, config=self._config)
             injected = [
                 MemoryInjection(
                     memory_id=item.memory_id,
