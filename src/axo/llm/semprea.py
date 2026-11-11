@@ -29,6 +29,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import httpx
+import numpy as np
+
+from axo.llm.user_head import UserHead
 
 DEFAULT_SNN_HOST = "http://127.0.0.1:18735"
 
@@ -49,6 +52,10 @@ class SempreaDecoder:
     snn_k: int = 10
     sensors: list[float] | None = None
     """传感器向量（环境/多模态）。**这是慢半永远拿不到的信息**，也是 α 唯一可能 >0 的理由。"""
+    user_head: UserHead | None = None
+    """学"这个人"的那一块。随包分发、在设备上持续学；`None` = 不启用（逐位等于没有它）。"""
+    user_gamma: float = 1.0
+    """用户先验的强度。**冷启动时它是常数，取多少都不影响 argmax。**"""
     backend: str = "openai"
     """`openai` = 任何 OpenAI 兼容端点（含随包的 llama-server）；
     `ollama` = Ollama 原生 ``/api/generate``（它的 ``/v1/completions`` 不返回 logprobs）。"""
@@ -124,7 +131,10 @@ class SempreaDecoder:
         if not slow:
             return []
         if not fast or self.alpha == 0.0:
-            return sorted(slow, key=lambda kv: -kv[1])
+            # **用户头也必须在这里生效**：α 默认是 0（今天的实测最优值），
+            # 早先把它写在 α≠0 的分支里，等于"用户头永远不会被应用"。
+            table = dict(slow)
+            return self._with_user_head(table)
         floor = min(lp for _, lp in slow) - 5.0
         table: dict[str, float] = {}
         for token, logprob in slow:
@@ -134,6 +144,19 @@ class SempreaDecoder:
         for stoken, slp in fast:
             if stoken and not any(token.startswith(stoken) for token, _ in slow):
                 table.setdefault(stoken, floor + self.alpha * slp)
+        return self._with_user_head(table)
+
+    def _with_user_head(self, table: dict[str, float]) -> list[tuple[str, float]]:
+        """把"懂这个人"的那一项加到分数上。
+
+        慢半的 8k 上下文装不下跨月的时间尺度，这一项装得下——**这是它天然拿不到的信息**。
+        冷启动（均匀先验、零传感器映射）时它是常数，对 argmax 无影响。
+        """
+        if self.user_head is not None:
+            if self.sensors:
+                self.user_head.sensors_now = np.asarray(self.sensors, dtype=np.float64)
+            for token in table:
+                table[token] += self.user_gamma * self.user_head.bias_for(token)
         return sorted(table.items(), key=lambda kv: -kv[1])
 
     def generate(self, context: str) -> Iterator[str]:

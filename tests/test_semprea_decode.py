@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from axo.llm.semprea import SempreaDecoder
 
 
@@ -47,3 +49,41 @@ def test_empty_fast_degrades_gracefully() -> None:
 
 def test_empty_slow_yields_nothing() -> None:
     assert _decoder(1.0).fuse([], [("同", -0.1)]) == []
+
+
+def test_cold_start_user_head_changes_nothing() -> None:
+    """判据 U-1：冷启动的用户头是均匀先验 + 零映射 ⇒ argmax 必须不变。"""
+    from axo.llm.user_head import UserHead
+
+    head = UserHead.cold_start({"同": 0, "时": 1, "因": 2, "此": 3}, sensor_dim=0)
+    slow = [("同时", -1.0), ("因此", -2.0)]
+    base = _decoder(0.0).fuse(slow, [])
+    warmed = SempreaDecoder(
+        base_url="http://127.0.0.1:1", model="m", alpha=0.0, user_head=head
+    ).fuse(slow, [])
+    assert [t for t, _ in base] == [t for t, _ in warmed]
+
+
+def test_trained_user_head_boosts_the_users_words() -> None:
+    """判据 U-2 的机制面：这个人常用的字必须被往上推，且能改变 argmax。"""
+    from axo.llm.user_head import UserHead
+
+    head = UserHead.cold_start({"同": 0, "时": 1, "因": 2, "此": 3}, sensor_dim=0)
+    head.counts = np.array([500.0, 1.0, 1.0, 1.0])  # "同" 是这个人极常用的字
+    slow = [("因此", -0.05), ("同时", -0.10)]
+    base = _decoder(0.0).fuse(slow, [])
+    warmed = SempreaDecoder(
+        base_url="http://127.0.0.1:1", model="m", alpha=0.0, user_head=head, user_gamma=3.0
+    ).fuse(slow, [])
+    assert base[0][0] == "因此"
+    assert warmed[0][0] == "同时", "用户高频字应该把它推到第一"
+
+
+def test_user_head_absent_is_bit_identical() -> None:
+    slow = [("同时", -1.0), ("因此", -2.0)]
+    fast = [("同", -0.5)]
+    a = _decoder(0.5).fuse(slow, fast)
+    b = SempreaDecoder(base_url="http://127.0.0.1:1", model="m", alpha=0.5, user_head=None).fuse(
+        slow, fast
+    )
+    assert a == b
