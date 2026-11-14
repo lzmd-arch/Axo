@@ -205,6 +205,7 @@ from ..tts import SpeechReceipt
 from ..weather import OpenMeteoWeather
 from ..weather_watch import WeatherBaseline, material_text
 from ..web_cache import FetchCache
+from . import offline
 from .agent_worker import AgentWorker
 from .app import make_settings
 from .bus_events import BusEventPoller
@@ -3885,6 +3886,20 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _on_reply_failed(self, detail: str) -> None:
+        """云端失败时**先降级，再报错**。
+
+        断网兜底的第一层（L1）不生成、不依赖任何模型，只把这一轮**已经检索到的**
+        记忆原文摆出来，并写明"没有经过模型改写"。它比一个错误框有用得多，而且
+        可靠性由现网的检索兜底，与"模型训到哪一步"完全无关。
+
+        取不到任何记忆时才退回原来的报错——**编不出东西就不硬凑**。
+        """
+        reply = offline.decide(getattr(self._recall_ledger, "injected", ()) or ())
+        if reply is not None:
+            self.chat_view.append_message("assistant", reply.text)
+            self._reset_generation_state()
+            self.chat_view.set_status(reply.status)
+            return
         self.chat_view.append_message("system", f"**请求失败**\n\n{detail}")
         self._reset_generation_state()
         self.chat_view.set_status("请求失败")

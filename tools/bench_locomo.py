@@ -111,6 +111,13 @@ def make_embedder(arm: str, args):
         from axo.llm.ollama import OllamaEmbeddingBackend
 
         return OllamaEmbeddingBackend(model=args.model, dim=args.dim, host=args.host)
+    if arm == "snn":
+        from axo.llm.snn_embed import SnnEmbeddingBackend
+
+        # dim 必须由服务端报的 readout_width 决定；写死会在换检查点时变成形状错误。
+        return SnnEmbeddingBackend(
+            dim=args.dim, host=args.snn_host, pooling=args.snn_pooling, tail=args.snn_tail
+        )
     if arm == "local":
         from axo.llm.local_embed import LocalEmbeddingBackend
         from axo.paths import bundled_embedding_dir
@@ -134,14 +141,25 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LoCoMo 召回基线")
     parser.add_argument("--data", type=Path, required=True, help="locomo10.json 的本地路径")
     parser.add_argument("--expect-sha256", default="")
-    parser.add_argument("--arm", default="lexical", choices=("lexical", "nomic", "local"))
+    parser.add_argument("--arm", default="lexical", choices=("lexical", "nomic", "local", "snn"))
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--dim", type=int, default=768)
     parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--snn-host", default="http://127.0.0.1:18734")
+    parser.add_argument(
+        "--snn-pooling", default="mean", choices=("mean", "last", "max", "tail_mean")
+    )
+    parser.add_argument("--snn-tail", action="store_true")
     parser.add_argument("--local-model-dir", default="")
     parser.add_argument("--limit-samples", type=int, default=0, help="只跑前 N 段（冒烟用）")
     parser.add_argument("--out", type=Path, default=_ROOT / "benchmarks" / "locomo")
     parser.add_argument("--tag", default="")
+    parser.add_argument(
+        "--dump-outcomes",
+        type=Path,
+        default=None,
+        help="把逐查询的注入序列写到这个文件（并集分析要用）",
+    )
     args = parser.parse_args(argv)
 
     payload, digest = load_payload(args.data, args.expect_sha256)
@@ -169,6 +187,25 @@ def main(argv: list[str] | None = None) -> int:
     path.write_text(
         json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n"
     )
+    if args.dump_outcomes is not None:
+        # 逐查询的**有序注入序列**：第三通道的价值是"补上别人漏的"，只看聚合值看不出来。
+        args.dump_outcomes.parent.mkdir(parents=True, exist_ok=True)
+        args.dump_outcomes.write_text(
+            json.dumps(
+                [
+                    {
+                        "query_id": o.query_id,
+                        "category": o.category,
+                        "injected": list(o.injected[:20]),
+                        "expect": list(o.expect),
+                    }
+                    for o in outcomes
+                ],
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
     metrics = result["metrics"]
     print(
         f"[{tag}] 记忆 {result['memories']} / 查询 {result['queries']}"

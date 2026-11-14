@@ -61,17 +61,23 @@ class UserHead:
 
         两边词表不同：取我们这边所有**是它前缀**的 token 里最大的那个先验。
         没有匹配就给 0 —— 没见过的字不该被凭空惩罚。
+
+        **冷启动必须恒等于 0（判据 U-1）。** 计数全零时，如果照常算
+        ``log(counts/total)`` 再裁剪到 ``log(1e-12)``，那么**在我们词表里的 token 会拿到
+        −27.6 的偏置、不在的拿 0**：一个什么都没学的头反而改变了排序。它不报错，
+        只是答案变差。所以"没有质量"与"没有匹配"在这里是同一个结论：不加分。
         """
         if not token or self.counts is None:
             return 0.0
-        prior = self.log_prior()
-        best = 0.0
-        for size in range(len(token), 0, -1):
-            slot = self.index.get(token[:size])
-            if slot is not None:
-                best = float(prior[slot])
-                break
-        value = self.gamma * best
+        value = 0.0
+        if self.counts.sum() > 0:
+            prior = self.log_prior()
+            for size in range(len(token), 0, -1):
+                slot = self.index.get(token[:size])
+                if slot is not None:
+                    value = self.gamma * float(prior[slot])
+                    break
+        # 传感器那一支与用词先验**独立**：冷启动时它照样可能给分。
         if self.sensor is not None and self.sensors_now is not None:
             slot = self.index.get(token)
             if slot is not None:

@@ -44,12 +44,17 @@ class SnnEmbeddingBackend:
     host: str = DEFAULT_SNN_HOST
     space_id: str | None = None
     batch_size: int = 32
+    #: 句子级向量的取法（服务端的推理侧选择，不改权重）。
+    pooling: str = "mean"
+    #: 长文本取开头还是结尾的 max_len 个 token。
+    tail: bool = False
 
     def __post_init__(self) -> None:
         if self.dim < 1:
             raise ValueError(f"dim 必须 >= 1，收到 {self.dim!r}")
         if self.space_id is None:
             self.space_id = f"snn/unknown@{self.dim}"
+        self.space_id = f"{self.space_id}/{self.pooling}" + ("/tail" if self.tail else "")
         if f"@{self.dim}" not in self.space_id:
             raise ValueError(
                 f"space_id={self.space_id!r} 里没有 '@{self.dim}'。空间标识必须带维度，"
@@ -65,7 +70,10 @@ class SnnEmbeddingBackend:
             for start in range(0, len(texts), self.batch_size):
                 window = list(texts[start : start + self.batch_size])
                 try:
-                    response = client.post("/encode", json={"texts": window})
+                    response = client.post(
+                        "/encode",
+                        json={"texts": window, "pooling": self.pooling, "tail": self.tail},
+                    )
                     response.raise_for_status()
                     payload = response.json()
                 except httpx.HTTPError as exc:
