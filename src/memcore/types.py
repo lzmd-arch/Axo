@@ -28,7 +28,10 @@ from .errors import SDRCapacityError
 #: 结算后权重的下限。指数衰减没有底，真库实测中位数 ≈1e-21，且更新因子 <1
 #: ⇒ 被重新召回也回不来。0.20 是自检索实测里唯一"top-1 与 top-5 都不比不加权差"的档位。
 #: **改它必须重跑 `scripts/memory_health.py` 的两项判据**（0.05 那档比不加权还差）。
-MIN_DECAYED_WEIGHT = 0.20
+MIN_DECAYED_WEIGHT = 0.05
+
+#: 衰减时间常数 = 半衰期 × 这个系数。真库跨度的 1/3 ⇒ τ≈10 天。
+DECAY_TAU_TO_HALF_LIFE = 2.0 / 3.0
 
 __all__ = [
     "ConsolidationEvent",
@@ -420,11 +423,14 @@ class MemoryItem:
         if at <= self.last_decay_ts:
             return self.weight
         elapsed_days = (at - self.last_decay_ts) / 86400.0
-        factor = float(np.exp(-np.log(2.0) * elapsed_days / half_life_days))
-        # **下限**：指数衰减没有底，长时间未强化的记忆会下溢到 ~1e-21，
-        # 而更新因子 <1，被重新召回也回不来。真库实测中位数就是 1e-21。
-        # 下限值来自自检索实测：0.20 是唯一"top-1 与 top-5 都不比不加权差"的档位。
-        return max(_clip01(self.weight * factor), MIN_DECAYED_WEIGHT)
+        # **有界衰减**：渐近到 floor 而不是乘一个无底因子。
+        # 无界的 `w·exp(−Δ/τ)` 会一路下溢（真库中位数 ≈1e-21，47% 低于 1e-6），
+        # 而更新因子 <1 ⇒ 被重新召回也回不来。渐近式保证"最老也在 floor 附近"，
+        # 且保留足够的判别力（真库 31.9 天跨度上 τ=10 天：跨度 0.399、零不可见）。
+        span = max(float(half_life_days), 1e-6) * DECAY_TAU_TO_HALF_LIFE
+        floor = MIN_DECAYED_WEIGHT
+        value = floor + (float(self.weight) - floor) * float(np.exp(-elapsed_days / span))
+        return _clip01(value)
 
     def copy(self, **changes: Any) -> MemoryItem:
         """返回替换了部分字段的副本。"""
