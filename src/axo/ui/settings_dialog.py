@@ -83,6 +83,7 @@ from .settings_store import (
     PROVIDER_BUILTIN,
     PROVIDER_CLOUD,
     PROVIDER_OLLAMA,
+    PROVIDER_SEMPREA,
     RERANK_HEURISTIC,
     RERANK_LEARNED,
     RERANK_MODES,
@@ -766,6 +767,7 @@ class BackendPage(QWidget):
         # 还要被 ``load_backend`` 认出来。
         self.provider_combo.addItem("本机（Ollama）", PROVIDER_OLLAMA)
         self.provider_combo.addItem("内置（llama.cpp，随包）", PROVIDER_BUILTIN)
+        self.provider_combo.addItem("本机（Semprea 运行层）", PROVIDER_SEMPREA)
         self.provider_combo.addItem("云端 API（OpenAI 兼容）", PROVIDER_CLOUD)
         self.provider_combo.currentIndexChanged.connect(self._on_provider_changed)
         head.addRow("后端", self.provider_combo)
@@ -1027,9 +1029,11 @@ class BackendPage(QWidget):
         provider = self.current_provider()
         cloud = provider == PROVIDER_CLOUD
         builtin = provider == PROVIDER_BUILTIN
+        semprea = provider == PROVIDER_SEMPREA
         self.local_group.setVisible(provider == PROVIDER_OLLAMA)
         self.builtin_group.setVisible(builtin)
-        self.cloud_group.setVisible(cloud)
+        # Semprea 也需要一个地址输入框，与云端共用这一组控件（但不要 key）。
+        self.cloud_group.setVisible(cloud or semprea)
         self._sync_warning()
 
     def current_provider(self) -> str:

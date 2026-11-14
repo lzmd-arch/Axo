@@ -218,7 +218,13 @@ PROVIDER_CLOUD = "cloud"
 #: **随包的 llama.cpp**：软件自己拉起 ``llama-server``，不经过 Ollama。
 #: 与 ``ollama`` 的区别是"谁提供这个运行时"，不是"模型在不在本机"——两者都在本机。
 PROVIDER_BUILTIN = "builtin"
-_PROVIDERS = (PROVIDER_OLLAMA, PROVIDER_CLOUD, PROVIDER_BUILTIN)
+#: **本机 Semprea 运行层**：一个端口、一套 OpenAI 语义，由它去管慢半来源、五档降级与融合。
+#: 与 ``cloud`` 的区别是"数据不出本机、且断网兜底仍然生效"。
+PROVIDER_SEMPREA = "semprea"
+_PROVIDERS = (PROVIDER_OLLAMA, PROVIDER_CLOUD, PROVIDER_BUILTIN, PROVIDER_SEMPREA)
+
+#: Semprea 运行层的默认地址（与 `runtime/semprea/config.py` 的默认端口一致）。
+DEFAULT_SEMPREA_HOST = "http://127.0.0.1:18740/v1"
 
 #: 内置运行时的默认上下文（与 qwen3-4b 在 Ollama 那条链上的 8k 对齐）。
 DEFAULT_LOCAL_CONTEXT = 8192
@@ -326,6 +332,8 @@ class BackendSettings:
     host: str = DEFAULT_HOST
     allow_remote: bool = False
     cloud_base_url: str = DEFAULT_CLOUD_BASE_URL
+    #: Semprea 运行层地址。**只允许本机**（后端构造时会拒远程）。
+    semprea_host: str = DEFAULT_SEMPREA_HOST
     cloud_preset: str = CLOUD_PRESETS[0].key
     """用户选的是哪一家（:data:`CLOUD_PRESETS` 的 key 或 :data:`CLOUD_PRESET_CUSTOM`）。
 
@@ -340,6 +348,10 @@ class BackendSettings:
     local_context: int = DEFAULT_LOCAL_CONTEXT
     """``PROVIDER_BUILTIN`` 的上下文窗口。**由软件自己定**（llama-server 的 ``-c``），
     改这里要同时重建运行时——它只在启动时读一次。"""
+
+    @property
+    def is_semprea(self) -> bool:
+        return self.provider == PROVIDER_SEMPREA
 
     @property
     def is_cloud(self) -> bool:

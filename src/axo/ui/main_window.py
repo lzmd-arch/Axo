@@ -132,6 +132,7 @@ from ..expression.templates import TemplateBank
 from ..llm.base import ChatBackendError, ChatRequest, EmbeddingBackend
 from ..llm.llama_server import MODEL_ID_PREFIX as BUILTIN_MODEL_ID_PREFIX
 from ..llm.llama_server import BuiltinLlamaBackend
+from ..llm.local_semprea import LocalSempreaBackend
 from ..llm.local_speech import LocalSpeech
 from ..llm.local_speech import is_available as local_tts_available
 from ..llm.ollama import (
@@ -2198,6 +2199,19 @@ class MainWindow(QMainWindow):
                 self._backend = BuiltinLlamaBackend(
                     model=str(name),
                     base_url=runtime.base_url,
+                    api_key="local",
+                    context_window=self._model_windows.get(str(name)),
+                )
+            except (ChatBackendError, ValueError) as exc:
+                self._backend = None
+                self._set_backend_down(str(exc))
+                return
+        elif self._backend_settings.is_semprea:
+            # **必须在 is_cloud 之前**：两者协议相同，判定顺序错了就会走到云端那条。
+            try:
+                self._backend = LocalSempreaBackend(
+                    model=str(name),
+                    base_url=self._backend_settings.semprea_host,
                     api_key="local",
                     context_window=self._model_windows.get(str(name)),
                 )
