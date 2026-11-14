@@ -26,8 +26,8 @@
 
 from __future__ import annotations
 
-#: 权重下限。改它必须重跑自检索的两项判据（top-1 ≥ 不加权，top-5 = 1.000）。
-MIN_WEIGHT = 0.20
+#: 权重下限。**唯一来源在 memcore.types**（衰减在那儿结算）。
+from memcore.types import MIN_DECAYED_WEIGHT as MIN_WEIGHT
 
 
 def apply_floor(weight: float) -> float:

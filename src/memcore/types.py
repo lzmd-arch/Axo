@@ -25,6 +25,11 @@ import numpy as np
 
 from .errors import SDRCapacityError
 
+#: 结算后权重的下限。指数衰减没有底，真库实测中位数 ≈1e-21，且更新因子 <1
+#: ⇒ 被重新召回也回不来。0.20 是自检索实测里唯一"top-1 与 top-5 都不比不加权差"的档位。
+#: **改它必须重跑 `scripts/memory_health.py` 的两项判据**（0.05 那档比不加权还差）。
+MIN_DECAYED_WEIGHT = 0.20
+
 __all__ = [
     "ConsolidationEvent",
     "MemoryItem",
@@ -416,7 +421,10 @@ class MemoryItem:
             return self.weight
         elapsed_days = (at - self.last_decay_ts) / 86400.0
         factor = float(np.exp(-np.log(2.0) * elapsed_days / half_life_days))
-        return _clip01(self.weight * factor)
+        # **下限**：指数衰减没有底，长时间未强化的记忆会下溢到 ~1e-21，
+        # 而更新因子 <1，被重新召回也回不来。真库实测中位数就是 1e-21。
+        # 下限值来自自检索实测：0.20 是唯一"top-1 与 top-5 都不比不加权差"的档位。
+        return max(_clip01(self.weight * factor), MIN_DECAYED_WEIGHT)
 
     def copy(self, **changes: Any) -> MemoryItem:
         """返回替换了部分字段的副本。"""
