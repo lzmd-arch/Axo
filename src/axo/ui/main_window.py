@@ -973,6 +973,7 @@ class MainWindow(QMainWindow):
         # 就是"我不在乎有没有新东西，现在就跑一遍"，而那正是 GraphWorker 的 force
         # 那一档。两条路分开写两套启动逻辑的话，单飞守卫与推迟分支就会有两份实现，
         # 而它们迟早会在某一边漏掉一条。
+        self._tray.mail_requested.connect(self._on_open_mail)
         self._tray.consolidate_requested.connect(self._on_manual_consolidation)
         self._tray.quit_requested.connect(self._quit)
         #: 定时触发。**它的前提是上面那个托盘**：关窗即退的进程在"到点了"那一刻已经
@@ -1187,7 +1188,16 @@ class MainWindow(QMainWindow):
         # **这句只说版次，不说这一版改了什么。** 写"这次加了一句 X"在下一版就成了假话，
         # 而它躺在代码里没人会想起来改；改了什么记在 README 的人格锚版本记录里。
         previous_version = builtin_anchor_version(self._memory)
-        if ensure_builtin_anchor(self._memory) is not None:
+        # **伦理：改她之前先留档。** 人格正文是"她是谁"的定义，改版前打一个完整快照
+        # （库 + 身份 + 人格 + sha256），只留一段文字不够——她的记忆也在变。
+        # 存档失败不阻止启动，但**也不升级**：宁可这一版先不变，也不要无档改版。
+        skip_upgrade = False
+        if previous_version is not None and previous_version < BUILTIN_PERSONA_VERSION:
+            from ..entity import archive_before_persona_change
+
+            if archive_before_persona_change(previous_version) is None:
+                skip_upgrade = True
+        if not skip_upgrade and ensure_builtin_anchor(self._memory) is not None:
             opening = (
                 "已写入内置人格锚。"
                 if previous_version is None
@@ -6043,6 +6053,19 @@ class MainWindow(QMainWindow):
         self._start_consolidation(manual=False)
 
     @Slot()
+    def _on_open_mail(self) -> None:
+        """托盘 →「千岁的信」：看她说的、给她写信。只读文件（E:/world/bridge）。"""
+        win = getattr(self, "_mail_window", None)
+        if win is None:
+            from .mail_window import MailWindow
+
+            win = MailWindow(parent=self)
+            self._mail_window = win
+        win.refresh()
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
     def _on_manual_consolidation(self) -> None:
         """托盘那项或设置页那个按钮被按下了。
 
