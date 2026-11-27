@@ -111,17 +111,17 @@ def test_the_icon_comes_from_the_asset_not_from_a_procedural_mark(
 # ── 菜单 ───────────────────────────────────────────────────────────────────
 
 
-def test_an_available_tray_has_three_menu_items(qapp: Any) -> None:
-    """**三项，而且次序是有意的**：「立即巩固」夹在「显示」与「退出」之间。
+def test_an_available_tray_menu_items(qapp: Any) -> None:
+    """**五项，而且次序是有意的**：「千岁的信」与「立即巩固」都夹在「显示」与「退出」之间。
 
-    它是一次真的计算（几秒到几分钟），而分隔线那一边是"结束进程"——夹在中间，误点的
-    代价最小（最坏是白跑一轮）。
-    """
+    两者都是真的动作（信要读盘、巩固要算几秒到几分钟），而分隔线那一边是"结束进程"——
+    夹在中间，误点的代价最小。新增托盘项时**必须同步改这条测试**（2026-11-27：
+    `千岁的信` 加进来而测试没跟上，全量 pytest 因此红了）。"""
     tray = TrayController(available=True)
     assert tray.active is True
 
     actions = [one for one in tray._menu.actions() if not one.isSeparator()]
-    assert [one.text() for one in actions] == ["显示主窗口", "锁定", "立即巩固", "退出"]
+    assert [one.text() for one in actions] == ["显示主窗口", "锁定", "千岁的信", "立即巩固", "退出"]
 
 
 def test_the_menu_items_emit_their_signals(qapp: Any) -> None:

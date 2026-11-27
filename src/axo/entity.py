@@ -160,6 +160,26 @@ def snapshot(dest: Path) -> Path:
     return dest
 
 
+def archive_before_persona_change(version: int) -> Path | None:
+    """**人格改版前，先给"她"留一个完整存档**（库 + 身份 + 人格 + sha256 清单）。
+
+    伦理上这不是可选项：人格正文是"她是谁"的定义，改它之前应当留下"她以前是谁"的
+    完整证据——只留一段文字不够，因为她的记忆也在变。
+
+    返回存档路径；``version <= 0`` 或打包失败时返回 ``None``（**启动路径不许因此崩**，
+    但那一次升级就不该发生——调用方要据此决定先不升）。
+    """
+    if version <= 0:
+        return None
+    stamps = identity_dir() / "snapshots"
+    stamps.mkdir(parents=True, exist_ok=True)
+    dest = stamps / f"persona-v{version}-{int(time.time())}.zip"
+    try:
+        return snapshot(dest)
+    except Exception:  # noqa: BLE001 - 存档失败不该让应用起不来
+        return None
+
+
 def restore(archive: Path, dest_root: Path) -> dict:
     """从包恢复到 ``dest_root``。**先核 sha256，不符就拒绝恢复。**"""
     with zipfile.ZipFile(archive) as bundle:

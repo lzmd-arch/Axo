@@ -301,7 +301,10 @@ def render_memory_detail(
     by_space: Mapping[str, Collection[str]] = embedded if embedded is not None else {}
 
     weight_line = f"权重 {item.weight:.3f}"
-    if abs(decayed - item.weight) > 1e-6:
+    # **只在"显示得出来"的时候才加这一句**。阈值原来是 1e-6，比三位小数能表示的
+    # 变化还小，于是刚写下的条目也会多出一句"0.800 · 结算衰减后 0.800"——纯噪声。
+    # 用 5e-4（小于半个显示位）既去掉噪声，也不掩盖真实变化。
+    if abs(decayed - item.weight) > 5e-4:
         weight_line += f" · 结算衰减后 {decayed:.3f}"
 
     lines = [

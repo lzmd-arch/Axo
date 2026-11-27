@@ -272,16 +272,30 @@ def test_registry_survives_reopen(tmp_path: Path) -> None:
 # ── 衰减 ────────────────────────────────────────────────────────────────────
 
 
-def test_decay_halves_at_one_half_life(store: MemoryStore) -> None:
+def test_decay_is_bounded_asymptote(store: MemoryStore) -> None:
+    """衰减是**有界渐近**，不是无底乘法。
+
+    这条测试原本断言"一个半衰期后权重恰好减半"（0.5）。换成有界衰减之后：
+    ``w ← floor + (w − floor)·exp(−Δ/τ)``，``τ = 半衰期 × 2/3``，
+    所以在 Δ = 一个半衰期处只剩 ``0.05 + 0.95·e^(−1.5) ≈ 0.262``。
+
+    断言改成两条：**落在公式上**，且**永远不低于 floor**——
+    后者才是这次改动要保护的性质（无底乘法会一路下溢到 1e-21）。
+    """
     item = make_item(weight=1.0, tier=Tier.LONGTERM)
     store.add(item)
     at = item.created_at + 100 * 86400.0
     settled = store.apply_decay(item, at)
-    assert settled.weight == pytest.approx(0.5, abs=0.01)
+    assert settled.weight == pytest.approx(0.26197, abs=0.01)
+    assert settled.weight >= 0.05
     assert settled.last_decay_ts == pytest.approx(at)
 
     reloaded = store.get(item.memory_id)
-    assert reloaded is not None and reloaded.weight == pytest.approx(0.5, abs=0.01)
+    assert reloaded is not None and reloaded.weight == pytest.approx(0.26197, abs=0.01)
+
+    # 再往后推 1000 个半衰期，仍不得低于下限
+    far = store.apply_decay(settled, at + 1000 * 100 * 86400.0)
+    assert far.weight == pytest.approx(0.05, abs=1e-3)
 
 
 def test_small_decay_is_not_written_back(store: MemoryStore) -> None:

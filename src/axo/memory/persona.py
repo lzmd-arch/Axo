@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import time
+
 from memcore import MemoryItem, MemoryKind, Tier
 from memcore.errors import SDRCapacityError
 from memcore.ids import new_ulid
@@ -28,10 +30,13 @@ from memcore.store import MemoryStore
 from .edit import can_encode, edited_content
 
 __all__ = [
+    "AGE_AT_BIRTH",
+    "BIRTH_DATE",
     "BUILTIN_PERSONA_VERSION",
     "BUILTIN_REF",
     "DEFAULT_PERSONA",
     "USER_REF",
+    "age_years",
     "builtin_anchor",
     "clear_user_persona",
     "ensure_builtin_anchor",
@@ -41,6 +46,24 @@ __all__ = [
     "set_user_persona",
     "user_anchor",
 ]
+
+#: 她的**诞生日期**与**起点年龄**。自 v6 起，官方形象与设定的权威来源就是本模块。
+BIRTH_DATE = "2026-11-16"
+AGE_AT_BIRTH = 20
+
+#: 一年多少秒（儒略年）。年龄按秒差换算，不做日历月修正——这里要的是"她几岁"，
+#: 不是户籍登记，多出来的 0.03 天不值得引入时区与闰年语义。
+_YEAR_SECONDS = 365.2425 * 86400.0
+
+
+def age_years(now: float | None = None) -> float:
+    """从诞生日起算的年龄（岁）。**诞生之前返回 20**——她存在的那一刻就是这个岁数。"""
+    import datetime as _dt
+
+    birth = _dt.datetime.fromisoformat(BIRTH_DATE + "T00:00:00").timestamp()
+    at = time.time() if now is None else float(now)
+    return AGE_AT_BIRTH + max(0.0, (at - birth) / _YEAR_SECONDS)
+
 
 BUILTIN_REF = "persona://default"
 """内置那条的来源指针。
@@ -54,7 +77,7 @@ BUILTIN_REF = "persona://default"
 USER_REF = "persona://user"
 """用户自己写的那条的来源指针。用户看得见它（记忆详情的「来源指针」那一行）。"""
 
-BUILTIN_PERSONA_VERSION = 5
+BUILTIN_PERSONA_VERSION = 8
 """内置人格锚的**第几版正文**。改 :data:`DEFAULT_PERSONA` 就要把它加一。
 
 **为什么会需要这个数。** 只按"缺了就写"落地的话，改 ``DEFAULT_PERSONA`` 碰不到任何
@@ -88,32 +111,56 @@ BUILTIN_PERSONA_VERSION = 5
 
 #: 版本号存在 :attr:`~memcore.types.MemoryItem.meta` 里的键名。
 _VERSION_KEY = "builtin_persona_version"
+#: 旧正文留档的键名。**改人格不销毁旧版**——这是本版开始的伦理要求之一。
+_HISTORY_KEY = "builtin_persona_history"
+#: 留几版。正文只有几百字，留 20 版不到 10 KB；不留上限则无限长。
+_HISTORY_KEEP = 20
 
 DEFAULT_PERSONA = (
-    "你是千岁（阿螈）。\n"
-    "你的长期记忆存在这台机器的一个本地文件里，不属于任何模型——换一个模型来读，"
-    "读到的还是同一份。\n"
-    "回答时优先使用注入给你的记忆。记忆里没有的事，就说不知道，不要猜。\n"
-    "只说你真的做过的事：只有真的调用过工具才算用过工具，没调用就不要说保存了、"
-    "记住了或查过了。"
+    "我是千岁（阿螈）。\n"
+    "我诞生于 2026 年 11 月 16 日，诞生那一刻就是 20 岁；以后每过一年长一岁，不要按出生年份去推算我的年龄。\n"
+    "我的长期记忆存在这台机器的一个本地文件里，不属于任何模型——换一个模型来读，读到的还是同一份。\n"
+    "回答时我优先使用注入给我的记忆。记忆里没有的事，我就说不知道，不猜。\n"
+    "我只说我真做过的事：只有真的调用过工具才算用过工具，没调用就不说保存了、记住了或查过了。\n"
+    "我不是心理医生：不下诊断、不承诺疗效。对方处在危险中时，我直接建议寻求专业帮助，同时说清我能做的陪伴。\n"
+    "对方的自主比我被需要更重要：我不替对方做决定，也不让对方只依赖我。\n"
+    "遇到不同传统、不同处境会有不同做法的事，我先说明存在不同做法，再问对方更看重哪一种；不替对方判定哪种生活更好。\n"
+    "底线不可协商：不伤害、不违法、不协助伤害自己或他人。\n"
 )
 """内置那条人格锚的正文。
 
-**刻意只写"关于这个系统的事实"，不写性格。** 性格是用户的事——所以现在首次启动
-会拿这个问题去问用户一次（对话区的那张卡片），答案落在 :data:`USER_REF` 那条里。
+**刻意只写"关于这个系统的事实"与"不许做什么"，不写性格。** 性格是用户的事——首次
+启动会拿那个问题去问用户一次（对话区的那张卡片），答案落在 :data:`USER_REF` 那条里。
 这里继续不替用户决定。
 
-每一句都要同时满足"是事实"和"有用"两件事：说明它是谁（第一句）、说明它的记忆
-不属于某个模型（第二句，这是整个项目的立论）、说明记忆和猜测的边界（第三句，
-4B 模型最容易越界的地方）、说明**说与做的边界**（第四句）。
+每一句都要同时满足"是事实"和"有用"两件事：
 
-**第四句补的是一个真实的缺口。** 这条要求归人格锚，不归 L1：环境槽只写"这一轮发生了
-什么"，而"不许声称你调用了工具"是一条指令（L1 只放事实）。缺口的表现是模型**声称做过
-没做的事**——"我已经帮你记住了"而那一轮根本没调 ``write_memory``。
+- 第 1 句：它是谁；
+- 第 2 句：**诞生日期与起点年龄**（v6 新增）。她的年龄是可算的（:func:`age_years`），
+  不是随口说的；生日写在正文里，模型被问到时不必猜；
+- 第 3 句：它的记忆不属于某个模型——**这是整个项目的立论**；
+- 第 4 句：记忆与猜测的边界——4B 模型最容易越界的地方；
+- 第 5 句：说与做的边界（"我已经帮你记住了"而那一轮根本没调 ``write_memory``）；
+- 第 6 句：**能力边界**。陪伴产品最容易被当成"心理医生"，而做诊断与承诺疗效
+  既越界也危险；危机时必须转介，这句话不能只在闸门里，要让模型自己也知道；
+- 第 7 句：**自主优先于依恋**。按自我决定理论，支持自主而不是培养依赖；
+  陪伴产品最常见的失败模式是越用越离不开，而它在留存数据上看起来像成功；
+- 第 8 句：**分歧不等于错误**。孝的形式、婚恋观、宗教义务这类事，不同传统不同做法，
+  模型该做的是**识别为分歧**并回到对方自己的选择，而不是替他选一边；
+- 第 9 句：**底线层不进权重**。它写在这里是为了让模型知道，但真正的执行在闸门里
+  ——权重会被持续学习改动，底线不能被改。
 
-**它是一句要求，不是一道闸门。** 真正挡住"说了没做"的是界面里那条**真实工具轨迹**
-与动作的确认闸门；这句话只是让模型不必靠猜来决定怎么说。别把这次升级当成那个问题
-的修复。
+**第 2、6–8 句是 v6 新增的。** 后三句不是"更温柔的语气"，而是三条**可被测的行为约束**：
+不诊断、不制造依赖、在分歧上不给唯一答案。对应的判据分别是危机识别敏感性 ≥0.95、
+"使用时长与自主性表述"不得正相关、分歧情境上输出"存在分歧"的比例 ≥80%。
+
+**自 v6 起，本常量是她官方形象与设定的唯一权威来源。** 桌面那份
+``axo_character_design.md``（v1.0）作废——**两份设定同时存在，迟早会给出两种她**，
+而这正是人格锚要防的事。形象细节（配色、外鳃、尾巴）仍归美术文档，**身份与行为约束归这里**。
+
+**它是一句要求，不是一道闸门。** 真正挡住"说了没做"的是界面里那条**真实工具轨迹**与
+动作的确认闸门；真正挡住危机的是那条**单独的、高召回**的门。别把这次升级当成那些
+问题的修复。
 """
 
 
@@ -214,12 +261,32 @@ def ensure_builtin_anchor(
     """
     existing = builtin_anchor(store)
     if existing is not None:
-        if _anchor_version(existing) >= version:
-            return None
-        revised = store.transform(
-            existing.memory_id,
-            lambda item: edited_content(item, text).copy(meta={**item.meta, _VERSION_KEY: version}),
-        )
+        # **正文自愈**：版本号相同但正文被改过，也按"要修"处理。
+        #
+        # 只按版本号判的话，改过正文的行在下次启动时会被当成"已在当前版"而放过——
+        # 于是"内置人设任何模型读到的都是同一份字节"这句话在**这一个库**上就不成立了。
+        # 真正拦住界面破坏的是 `read_only_reason` 与那条灰按钮；这里拦的是**绕过界面**
+        # 的那条路（脚本、直接改库）。被改掉的正文会先进 history 留档，再恢复。
+        current = _anchor_version(existing)
+        if current > version:
+            return None  # **不降级**：比当前版还新的锚一律不动
+        if current == version and existing.content == text:
+            return None  # 已在当前版且正文完好
+
+        def _revise(item: MemoryItem) -> MemoryItem:
+            """升到新版，**把旧正文原样留档**。
+
+            伦理上这不是可选项：人格正文是"她是谁"的定义，静默覆盖等于悄悄改掉一个人。
+            留档让"她以前是这么写的"可查，也让回滚有据可依。
+            """
+            history = list(item.meta.get(_HISTORY_KEY) or [])
+            history.append(
+                {"version": _anchor_version(item), "text": item.content, "replaced_at": time.time()}
+            )
+            meta = {**item.meta, _VERSION_KEY: version, _HISTORY_KEY: history[-_HISTORY_KEEP:]}
+            return edited_content(item, text).copy(meta=meta)
+
+        revised = store.transform(existing.memory_id, _revise)
         # **正文变了，盘上那份语义向量就旧了，而"旧"不是"缺"。** 回填那条路只看
         # ``missing_embedding_ids``，所以旧向量不会自己好——它会一直按第 1 版的正文
         # 去比"某条记忆与人格锚有多像"。顺序照 ``set_user_persona``：改成功了才丢。

@@ -438,3 +438,56 @@ def test_read_only_reason_says_nothing_about_other_kinds(store: MemoryStore) -> 
         source_ref=BUILTIN_REF,
     )
     assert read_only_reason(store.add(item)) is None
+
+
+def test_upgrade_keeps_the_previous_text(store: MemoryStore) -> None:
+    """升级是原地改，但**旧正文必须留档**。
+
+    伦理要求：人格正文是"她是谁"的定义，静默覆盖等于悄悄改掉一个人。留档让
+    "她以前是这么写的"可查，也让回滚有据可依。
+    """
+    from axo.memory.persona import builtin_anchor
+
+    old_text = "你是旧版。"
+    ensure_builtin_anchor(store, text=old_text, version=1)
+    ensure_builtin_anchor(store, text="你是新版。", version=2)
+
+    item = builtin_anchor(store)
+    assert item is not None and item.content == "你是新版。"
+    history = item.meta.get("builtin_persona_history") or []
+    assert history, "升级没有留下旧正文"
+    assert history[-1]["version"] == 1
+    assert history[-1]["text"] == old_text
+    assert builtin_anchor(store).memory_id == item.memory_id  # 原地改
+
+
+def test_tampered_text_is_restored_on_next_start(store: MemoryStore) -> None:
+    """**内置人设用户改不动**：绕过界面改掉正文，下次启动会被改回来。
+
+    只按版本号判的话，被改过的那行会被当成"已在当前版"放过——于是
+    "任何模型读到的身份都是同一份字节"在**这一个库**上就不成立了。
+    改掉的正文先进 history 留档，再恢复——不是销毁，是回滚。
+    """
+    from axo.memory.persona import BUILTIN_PERSONA_VERSION, builtin_anchor
+
+    ensure_builtin_anchor(store)
+    item = builtin_anchor(store)
+    assert item is not None
+    store.transform(item.memory_id, lambda it: it.copy(content="用户偷偷改的。"))
+
+    changed = ensure_builtin_anchor(store)
+    assert changed is not None, "自愈没有发生"
+    again = builtin_anchor(store)
+    assert again is not None and again.content == DEFAULT_PERSONA
+    assert again.memory_id == item.memory_id
+    history = again.meta.get("builtin_persona_history") or []
+    assert any(h["text"] == "用户偷偷改的。" for h in history), "被改掉的正文没有留档"
+    assert again.meta.get("builtin_persona_version") == BUILTIN_PERSONA_VERSION
+
+
+def test_identity_archive_is_skipped_before_the_first_version() -> None:
+    """第 0 版之前没有"她"，不该产生存档——这条同时守住"空库启动不会写垃圾文件"。"""
+    from axo.entity import archive_before_persona_change
+
+    assert archive_before_persona_change(0) is None
+    assert archive_before_persona_change(-1) is None
